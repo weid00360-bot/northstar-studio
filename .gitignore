@@ -1,6 +1,8 @@
 __pycache__/
 *.pyc
 .venv/
+# 首次打开欢迎语的标记(展示过一次就不再弹,新用户clone下来必须是干净状态)
+.claude/.welcomed
 # 真实用户档案不提交,只发 example 的 profile.json(套路库/复盘等个人数据一律不进)
 profiles/*/
 !profiles/迪迪/

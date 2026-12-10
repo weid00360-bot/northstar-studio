@@ -15,6 +15,8 @@ PY="$REPO/.venv/bin/python"
 
 notify() { osascript -e "display notification \"$2\" with title \"$1\" sound name \"Glass\"" 2>/dev/null || true; }
 
+mkdir -p "$REPO/reports"
+
 if HTML=$("$PY" "$REPO/engine/fetch/daily_report_html.py" "$PROFILE" --n 10 2>>"$REPO/reports/daily.log"); then
     open "$HTML"
     notify "📊 抖音日报已更新" "$(basename "$HTML")"

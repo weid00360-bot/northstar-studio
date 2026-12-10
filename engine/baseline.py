@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
 """
 北极星基线反推 —— onboarding Step2A 的核心逻辑。
-拉创作者自己近 N 条数据 → 算真实基线 → 反推「该看哪个北极星」,比用户嘴说的准。
+拉创作者自己近 N 条数据 → 算真实基线 → 按用户商业目标建议指标。
 
 分两层(同 review.py 的设计):
   · 取数      = 平台适配器(复用现成通道,见文件尾 fetch_posts),不重造轮子。
-  · 算基线+反推 = 纯逻辑(本文件主体),喂一组 posts 就能算,可离线测。
+  · 算基线+目标建议 = 纯逻辑(本文件主体),喂一组 posts 就能算,可离线测。
 
-铁律2:数据反推优先于用户自述,但冲突要告诉用户、让 TA 拍板(见 onboarding SKILL.md)。
+历史数据用于描述表现，不能替用户决定商业目标。
 """
 import json
 import statistics
 import sys
+from judge import METRIC_REGISTRY, ratio, number
 
 
 # 商业目标 → 默认北极星(对齐 profiles/_schema/北极星枚举.md)
@@ -57,65 +58,36 @@ def compute_baselines(posts):
                subscribe_count?,completion_rate?}] → 各指标中位数基线。
     公开数据(对标/TikHub)只有 view/like/fav/comment/share;
     完播率/涨粉率是后台口径,只有自己账号(cookie)才有 → 缺则为 None。"""
-    fav_like, sub_pk, comp, inter, fwd_like = [], [], [], [], []
-    for p in posts:
-        v, like = p.get("view_count", 0), p.get("like_count", 0)
-        fav, sh = p.get("favorite_count", 0), p.get("share_count", 0)
-        cm = p.get("comment_count", 0)
-        if like:
-            fav_like.append(fav / like)
-            fwd_like.append(sh / like)
-        if v:
-            inter.append((like + cm + sh) / v)
-            if p.get("subscribe_count") is not None:
-                sub_pk.append(p["subscribe_count"] / v * 1000)
-        if p.get("completion_rate") is not None:
-            comp.append(p["completion_rate"])
+    def med_metric(name):
+        return _med([METRIC_REGISTRY[name](p) for p in posts])
+    sub, comp = med_metric("涨粉率"), med_metric("完播率")
     return {
         "n": len(posts),
-        "收藏率(藏/赞)": _med(fav_like),
-        "涨粉率(涨粉/千播)": _med(sub_pk),
-        "完播率": _med(comp),
-        "互动率": _med(inter),
-        "转赞(转/赞)": _med(fwd_like),
-        "_后台指标缺失": sub_pk == [] or comp == [],
+        "收藏率(藏/赞)": med_metric("收藏率"),
+        "涨粉率(涨粉/千播)": sub,
+        "完播率": comp,
+        "互动率": med_metric("互动率"),
+        "转赞(转/赞)": _med([ratio(p.get("share_count"), p.get("like_count")) for p in posts]),
+        "_后台指标缺失": sub is None or comp is None,
     }
 
 
 def recommend_northstar(baselines, stated_goal=None):
-    """据基线反推北极星 + 与用户自述对比。返回 (推荐list, 提示list)。"""
-    fl = baselines.get("收藏率(藏/赞)")
-    fwd = baselines.get("转赞(转/赞)")
-    notes, data_signal = [], None
-
-    # 数据信号判型(套路库§0:收藏率=赛道匹配器)
-    if fl is not None and fl > 0.7:
-        data_signal = "干货"
-        notes.append(f"收藏率基线 {fl} >0.7 → 受众精准/干货型,真实强项是收藏。")
-    elif fwd is not None and fwd > 0.4 and (fl or 0) < 0.2:
-        notes.append(f"转赞 {fwd} 高而收藏 {fl} 低 → 泛流量信号⚠️,慎把互动当北极星。")
-    elif fl is not None:
-        notes.append(f"收藏率基线 {fl},未达精准线 0.7,需结合目标定。")
-
+    """Business goals select metrics; descriptive ratios cannot override intent."""
+    goal = normalize_goal(stated_goal)
+    notes = []
+    fl = number(baselines.get("收藏率(藏/赞)"))
+    if fl is not None:
+        notes.append(f"藏赞比中位数 {fl}：仅描述收藏相对点赞，不能证明受众精准、付费意愿或替代商业目标。")
     if baselines.get("_后台指标缺失"):
-        notes.append("完播率/涨粉率缺(公开数据取不到,只有自己账号cookie有)→ 这两项基线待补测。")
-
-    goal_key = normalize_goal(stated_goal)
-    if stated_goal and not goal_key:
-        notes.append(f"没听懂目标「{stated_goal}」(可选:{'/'.join(GOAL_DEFAULT)}),按数据信号走。")
-    stated = GOAL_DEFAULT.get(goal_key) if goal_key else None
-    rec = GOAL_DEFAULT.get(data_signal) if data_signal else None
-
-    if stated and rec and set(stated) != set(rec):
-        notes.append(f"⚠️冲突:你说目标是「{stated_goal}」(→{stated}),"
-                     f"但数据显示更像干货型(→{rec})。铁律:数据优先,但请你拍板。")
-        recommend = rec
+        notes.append("完播率/涨粉率基线不完整，缺失项待补；不以零代替。")
+    if goal:
+        rec = GOAL_DEFAULT[goal][:]
+        notes.append(f"按你明确的目标「{stated_goal}」建议 {rec}；阈值结合可比历史数据，由你确认。")
     else:
-        recommend = rec or stated or ["完播率"]
-        if stated and not rec:
-            notes.append(f"数据无强信号,采用你自述目标「{stated_goal}」→ {stated}。")
-
-    return recommend, notes
+        rec = []
+        notes.append("商业目标待确认：涨粉/带货/导私域/立人设/接广/干货；不由藏赞比替你选目标。")
+    return rec, notes
 
 
 def fetch_posts(account, platform, n=30):

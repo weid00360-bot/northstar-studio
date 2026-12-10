@@ -21,15 +21,29 @@ REQUIRED = ["id", "name", "positioning", "audience", "north_star"]
 
 def validate(profile):
     errs, warns = [], []
+    if not isinstance(profile, dict):
+        return ["档案必须是对象"], []
 
     for f in REQUIRED:
         if not profile.get(f):
             errs.append(f"缺必填字段: {f}")
 
     ns = profile.get("north_star", [])
+    if not isinstance(ns, list):
+        return errs + ["north_star 必须是列表"], warns
     if not ns:
         errs.append("north_star 为空:没有北极星,复盘无法判定")
+    seen = set()
     for i, n in enumerate(ns):
+        if not isinstance(n, dict):
+            errs.append(f"north_star[{i}] 必须是对象")
+            continue
+        if not isinstance(n.get("metric"), str):
+            errs.append(f"north_star[{i}].metric 必须是字符串")
+            continue
+        if n["metric"] in seen:
+            errs.append(f"重复指标: {n['metric']}")
+        seen.add(n["metric"])
         tag = f"north_star[{i}]({n.get('metric','?')})"
         if n.get("metric") not in METRIC_REGISTRY:
             errs.append(f"{tag}: 指标 '{n.get('metric')}' 不在引擎 METRIC_REGISTRY,"
@@ -42,6 +56,11 @@ def validate(profile):
                     parse_threshold(n[k])
                 except ValueError as e:
                     errs.append(f"{tag}: {k} 阈值解析失败 — {e}")
+
+    if not isinstance(profile.get("anti_metrics", []), list) or any(not isinstance(x, str) for x in profile.get("anti_metrics", [])):
+        errs.append("anti_metrics 必须是字符串列表")
+    if not isinstance(profile.get("signal_thresholds", {}), dict):
+        errs.append("signal_thresholds 必须是对象")
 
     aud = profile.get("audience", {})
     if isinstance(aud, dict) and not aud.get("want"):

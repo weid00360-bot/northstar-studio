@@ -12,6 +12,7 @@ from review import render_card
 
 # 一条真实形态的后台原始数据(同一条视频,喂给不同档案)
 RAW = {
+    "published_at": "2020-01-01T00:00:00Z", "captured_at": "2020-01-04T00:00:00Z",
     "view_count": 8000, "like_count": 300, "favorite_count": 240,
     "subscribe_count": 12, "completion_rate": 0.16, "comment_count": 40,
     "share_count": 20, "bounce_rate_2s": 0.32, "rec_flow_ratio": 0.7,

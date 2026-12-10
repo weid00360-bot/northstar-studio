@@ -20,8 +20,10 @@
 """
 
 import argparse, json, time, sys
-from datetime import datetime, timedelta
 from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from datetime import datetime, timedelta
+from judge import number
 
 try:
     import requests
@@ -55,24 +57,11 @@ def get_session(cookie: str = None):
     return make_session(cookie)
 
 
-import re as _re
-from datetime import datetime as _dt
 
 def parse_ct(v) -> float:
-    """create_time 可能是 epoch 数字,也可能是"发布于2026年06月28日 13:18"显示串 → 统一转时间戳。"""
-    if v in (None, ""):
-        return 0.0
-    try:
-        return float(v)
-    except (ValueError, TypeError):
-        pass
-    m = _re.search(r'(\d{4})\D+(\d{1,2})\D+(\d{1,2})\D+(\d{1,2}):(\d{2})', str(v))
-    if m:
-        try:
-            return _dt(*map(int, m.groups())).timestamp()
-        except ValueError:
-            return 0.0
-    return 0.0
+    """Parse timestamps without assuming the host timezone for Douyin dates."""
+    from judge import timestamp
+    return timestamp(v) or 0.0
 
 
 def recent_posts_metrics(session, n: int = 30) -> list:
@@ -81,7 +70,10 @@ def recent_posts_metrics(session, n: int = 30) -> list:
     ids.sort(key=lambda v: parse_ct(v.get("create_time")), reverse=True)
     top = [d["item_id"] for d in ids[:n]]
     mm = get_metrics_batch(session, top)
-    return [mm[i] for i in top if i in mm]
+    published = {d["item_id"]: d.get("create_time") for d in ids}
+    from datetime import datetime, timezone
+    captured = datetime.now(timezone.utc).isoformat()
+    return [dict(mm[i], create_time=published[i], captured_at=captured) for i in top if i in mm]
 
 
 def _get(session, url, params=None, label="") -> dict:
@@ -148,7 +140,7 @@ def get_metrics_batch(session, item_ids: list[str]) -> dict:
         if items:
             item = items[0]
             m = item.get("metrics", {})
-            result[iid] = {k: float(v) if v not in ("", None) else None
+            result[iid] = {k: number(v)
                            for k, v in m.items()}
             result[iid]["_duration"]    = item.get("video_info", {}).get("duration")
             result[iid]["_create_time"] = item.get("create_time")

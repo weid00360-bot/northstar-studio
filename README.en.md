@@ -1,5 +1,10 @@
 <!-- lang -->**[中文](README.md) | English**
 
+> **v0.2.0 · 2026-12-10** — Reliable reviews and a local content ledger. Unknown metrics stay unknown; immature posts are excluded from verdict rates. Targets and historical baselines are shown separately.
+
+Run `python3 scripts/demo.py` for a complete offline demo using synthetic data (Python 3.10+, no login or fetch dependencies). See [changelog](CHANGELOG.md), [ledger guide](docs/content-ledger.md), and [optional Creator OS case pack](examples/creator-os-ai-tools/README.md). Codex uses `AGENTS.md` and the existing shared skill sources.
+
+
 # NorthStar Studio · a personal content agent for short-form creators
 
 > An AI agent that runs your whole short-video workflow inside [Claude Code](https://claude.com/claude-code): **pick topic → write script → pre-publish check → produce → review the numbers**, then loops what worked back into the next round.

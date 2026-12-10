@@ -1,0 +1,41 @@
+{
+  "captured_at": "2026-12-04T08:00:00+08:00",
+  "raw": {
+    "view_count": 2000,
+    "subscribe_count": 4,
+    "completion_rate": 0.1,
+    "like_count": 100,
+    "favorite_count": 40,
+    "comment_count": 10,
+    "share_count": 8,
+    "bounce_rate_2s": 0.35,
+    "rec_flow_ratio": 0.45
+  },
+  "compare": {
+    "compare_hour": 72,
+    "metrics": [
+      {
+        "name": "completion_rate",
+        "name_desc": "完播率",
+        "self_value": 0.1,
+        "compare_value": 0.06
+      }
+    ]
+  },
+  "curves": {
+    "retention": {
+      "current_item": [
+        {
+          "key": "00:05",
+          "value": 0.65
+        }
+      ],
+      "similar_author": [
+        {
+          "key": "00:05",
+          "value": 0.6
+        }
+      ]
+    }
+  }
+}

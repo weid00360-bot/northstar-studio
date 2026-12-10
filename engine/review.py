@@ -1,113 +1,101 @@
 #!/usr/bin/env python3
-"""
-通用复盘卡装配 —— 完整复盘链路(judge + 留存归因 + 限流预警 + 卡模板),全部读 profile。
-
-对照 ~/新媒体agent/scripts/loop_review.py:那里指标表/命中分母/"不看播放"全焊死迪迪。
-本模块:
-  · 指标表的行            ← 由 profile.north_star 决定(迪迪显涨粉率/完播,带货号显GMV/完播)
-  · "命中 N/M" 的分母 M   ← len(profile.north_star)
-  · "不看XX"提示          ← profile.anti_metrics
-  · 留存归因/限流预警/2s跳出标尺/小样本护栏 = 通用引擎层(不进 profile,所有人共用)
-
-取数(抖音 cookie API)是平台适配层,不在本模块——本模块吃「已取好的 raw」,
-所以换平台只换取数适配器,判定+卡片不变。
-"""
-from judge import judge, METRIC_REGISTRY
+"""Evidence-first review. Observations and hypotheses are deliberately separate."""
+from judge import judge, number, format_metric, METRIC_UNITS
 
 
-# ── 通用引擎层:这些是机制,不因创作者而变 ──────────────────────────
-BOUNCE_2S_STD = 0.4     # 2秒跳出标尺(通用爆款机制)
-REC_FLOW_MIN = 0.6      # 推荐流占比合格线(平台机制,后续按平台路由可覆盖)
+def cell(value):
+    return str(value).replace('|', '\\|').replace('\n', ' ')
 
 
 def retention_hint(curves):
-    """留存曲线归因:开头掉=钩子,中段掉=结构。通用机制。"""
-    ret = (curves or {}).get("retention", {})
-    cur, sim = ret.get("current_item", []), ret.get("similar_author", [])
-    if not cur:
-        return "（无留存数据）"
-
-    def at(lst, sec):
-        for p in lst:
-            k = p.get("key", "")
-            if k.endswith(f":{sec:02d}") or k == f"00:{sec:02d}":
-                return float(p.get("value") or 0)
+    ret = (curves or {}).get('retention', {})
+    def at(points, seconds):
+        for p in points:
+            if p.get('key') == f'00:{seconds:02d}':
+                return number(p.get('value'), 1)
         return None
-
-    c5, s5 = at(cur, 5), at(sim, 5)
-    out = []
-    if c5 is not None:
-        line = f"5s留存={c5:.0%}"
-        if s5 is not None:
-            line += f"(同类{s5:.0%},{'低于大盘→钩子偏弱' if c5 < s5 else '不输大盘→钩子OK'})"
-        out.append(line)
-    return " ｜ ".join(out) if out else "（留存曲线已取,需人工看图）"
+    cur, sim = at(ret.get('current_item', []), 5), at(ret.get('similar_author', []), 5)
+    if cur is None:
+        return '5秒留存待补数据；不能据此归因。'
+    text = f'5秒留存 {cur:.1%}'
+    if sim is not None:
+        text += f'，同类 {sim:.1%}，差 {(cur - sim) * 100:+.1f} 个百分点'
+    return text + '。需对照对应片段，检查受众、承诺兑现和节奏，不能仅凭掉点认定钩子问题。'
 
 
-def render_card(raw, profile, curves=None, meta_extra=None):
-    """装配完整复盘卡 markdown。raw=后台数据, profile=已load档案。"""
+def baseline_table(compare):
+    """Use platform-provided matched comparisons, not invented baselines."""
+    rows = []
+    for m in (compare or {}).get('metrics', []):
+        current, baseline = number(m.get('self_value')), number(m.get('compare_value'))
+        if current is None or baseline is None:
+            continue
+        name = m.get('name', '')
+        if name in ('completion_rate', 'completion_rate_5s', 'bounce_rate_2s'):
+            if current > 1 or baseline > 1:
+                continue
+            values = f'{current:.2%} | {baseline:.2%} | {(current-baseline)*100:+.2f} 个百分点'
+        else:
+            values = f'{current:.4g} | {baseline:.4g} | {current-baseline:+.4g}'
+        rows.append(f"| {cell(m.get('name_desc') or name)} | {values} |")
+    if not rows:
+        return '暂无同口径基线；不把固定目标线当成账号历史表现。'
+    return ('| 指标 | 本条 | 往期基线 | 差值 |\n|---|---|---|---|\n' + '\n'.join(rows)
+            + '\n\n来源：平台「比往期」。比较窗口：' + cell((compare or {}).get('compare_hour', '未提供'))
+            + ' 小时。差值描述变化，不证明因果；未达目标仍可能优于过去。')
+
+
+def render_card(raw, profile, curves=None, meta_extra=None, compare=None):
     rows, verdict, meta = judge(raw, profile)
-    name = profile.get("name", profile.get("id"))
-    anti = "、".join(profile.get("anti_metrics", [])) or "无"
+    extra = meta_extra or {}
+    table = '\n'.join(f"| {cell(r['指标'])} | {format_metric(r['指标'], r['值'])} | {cell(r.get('单位',''))} | "
+                       f"{cell(r.get('target') or r.get('floor') or '—')} | {r['状态']} |" for r in rows)
+    rec, bounce = number(raw.get('rec_flow_ratio'), 1), number(raw.get('bounce_rate_2s'), 1)
+    rec_line = (f'推荐流占比 {rec:.1%}。这是来源构成，不能单凭占比判断限流或推荐量。'
+                if rec is not None else '推荐流占比待补数据。')
+    bounce_line = f'2秒跳出 {bounce:.1%}。需与同类、同时长内容比较。' if bounce is not None else '2秒跳出待补数据。'
+    anomaly = ''
+    if number(raw.get('view_count')) == 0 and (number(raw.get('avg_view_second')) or 0) > 0:
+        anomaly = '\n> 数据口径异常：零播放但存在观看时长。先核对采集窗口、接口和可见性，不能据此认定限流。\n'
+    content = f"\n> 内容编号：{cell(extra['content_id'])}" if extra.get('content_id') else ''
+    return f"""# 复盘卡 · {cell(profile.get('name', profile.get('id')))}
 
-    # ① 指标表:行由 profile.north_star 驱动(judge 已算好)
-    def _thr(r):
-        parts = []
-        if r.get("floor"):
-            parts.append(f"floor {r['floor']}")
-        if r.get("target"):
-            parts.append(f"达标 {r['target']}")
-        return f" ({' / '.join(parts)})" if parts else ""
+> 判据来自 {cell(profile.get('id'))} 档案的北极星，不看:{'、'.join(profile.get('anti_metrics', [])) or '无'}{content}
+> 发布时间：{cell(raw.get('published_at') or raw.get('create_time') or '待补')} ｜ 采集时间：{cell(raw.get('captured_at') or '本次运行时间')}
 
-    tbl = "\n".join(f"| {r['指标']} | {r['值']}{_thr(r)} | {r['状态']} |" for r in rows)
+## ① 目标达标情况
 
-    # 通用归因信号
-    view = raw.get("view_count", 0)
-    like = raw.get("like_count", 0)
-    bounce2 = raw.get("bounce_rate_2s", 0)
-    rec = raw.get("rec_flow_ratio")
-    throttled = (view == 0 and raw.get("avg_view_second", 0) > 0)
+| 指标 | 实际 | 单位 | 目标/底线 | 当前值比较 |
+|---|---|---|---|---|
+{table}
 
-    throttle_line = ("\n> 🚨 **疑似限流/仅自己可见**:0 播放但有零星留存,且无推荐流。"
-                     "先查标签/红线/可见性,别急着归因内容。" if throttled else "")
-    bounce_line = (f"- 2s跳出 {bounce2:.1%} → {'钩子偏弱' if bounce2 > BOUNCE_2S_STD else '钩子OK'}"
-                   if bounce2 else "- 2s跳出:无数据")
-    rec_line = (f"- 推荐流占比 {rec} → "
-                f"{'算法几乎没推(限流/降权/标签问题,优先排查)' if (rec or 0) < REC_FLOW_MIN else '算法正常推'}"
-                if rec is not None else "- 推荐流占比:无数据")
+**总判定：{verdict}**（当前值命中 {meta['n_hit']}/{meta['n_target']}）
+{'当前值比较仅作观察，不计入成熟内容命中率。' if not meta['eligible'] else '目标达标情况不等于内容因果结论。'}
+{anomaly}
+## ② 相对账号基线
 
-    return f"""# 复盘卡 · {name}
+{baseline_table(compare)}
 
-> 判据来自 {profile.get('id')} 档案的北极星,不看:{anti}
+## ③ 观察与待验证解释
 
-## ① 实际数据(看北极星)
+- {retention_hint(curves)}
+- {bounce_line}
+- {rec_line}
+- 先核对可见性、平台通知、采集完整性和投放记录；不把数据异常归因为内容问题。
+- 投放口径：{cell(raw.get('traffic_type', '未提供，归因前需核实'))}。DOU+ 订单粉丝量与视频涨粉口径不同，不能直接相减。
 
-| 指标 | 实际 | 判定 |
-|---|---|---|
-{tbl}
+## ④ 下一条实验（人工确认后执行）
 
-**总判定:{verdict}**(北极星命中 {meta['n_hit']}/{meta['n_target']}){throttle_line}
-
-## ② 归因(选题 vs 执行)
-- 留存:{retention_hint(curves)}
-{bounce_line}
-{rec_line}
-- 初步:▢限流(先排查) ▢选题不行 ▢执行不行 ▢没爆苗 ▢都行
-
-## ③ 这条用了哪些套路(人工回填)
-- 选题类型: ｜ 钩子: ｜ 评分卡当初打了 ?分 ｜ 预测卡 vs 实际 diff:
-
-## ④ 更新动作(待 👤 确认)
-- [ ] 套路库加权/降权:
-- [ ] 预测器校准:
-- [ ] 评分卡维度调整:
-
-> ⚠️ 单条不下结论,同类攒 2-3 条再改库。
+- 发前假设：{cell(extra.get('hypothesis') or '待关联内容记录')}
+- 本次证据：把观察、候选解释、反证分开写；不足则标待验证。
+- 下一条只改一个可识别因素，记录预期变化与观察窗口。
+- 套路库更新需用户确认；少量同类样本只生成候选假设，不宣称因果规律。
 """
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     import json, sys
     from judge import load_profile
-    pid = sys.argv[1] if len(sys.argv) > 1 else "迪迪"
-    print(render_card(json.loads(sys.stdin.read()), load_profile(pid)))
+    if len(sys.argv) != 2:
+        sys.exit('用法: python3 engine/review.py <档案id> < raw.json')
+    print(render_card(json.load(sys.stdin), load_profile(sys.argv[1])))

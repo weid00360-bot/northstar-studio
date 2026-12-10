@@ -1,0 +1,26 @@
+{
+  "id": "demo",
+  "name": "演示创作者（虚构）",
+  "positioning": "AI工具教程",
+  "audience": {
+    "want": [
+      "内容创作者"
+    ]
+  },
+  "north_star": [
+    {
+      "metric": "涨粉率",
+      "target": ">1"
+    },
+    {
+      "metric": "完播率",
+      "floor": "5%",
+      "target": "15%"
+    }
+  ],
+  "anti_metrics": [
+    "播放量"
+  ],
+  "benchmark_accounts": [],
+  "tone_samples": []
+}
